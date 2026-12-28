@@ -1,9 +1,9 @@
 {
   "name": "dsh-swarm-mode",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
-  "description": "蜂群模式 · 按会话启用，根据 DSH 共享任务与子代理容量给出并行建议。",
+  "description": "蜂群模式 · 任务事件、并行候选、冲突诊断和人工确认提醒。",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
@@ -25,8 +25,12 @@
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-model-selection",
         "@deepseek-ai/dsh-client-ui-agent-team",
-        "@deepseek-ai/dsh-client-connection"
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-session-panel"
       ]
     }
+  },
+  "scripts": {
+    "test": "node --test plan.test.js runtime.test.js"
   }
 }

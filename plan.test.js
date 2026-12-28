@@ -24,7 +24,9 @@ test('skips assigned tasks, native write warnings, invalid IDs and completed wor
   assert.deepEqual(batch([task(1,null,{ownerId:'member'}), task(2,null,{status:'completed'}),
     task(3,null,{writeScopeWarnings:['overlap']}), task('bad'), task(5)]).ids, ['task-5'])
 })
-test('bounds the snapshot and rejects invalid capacity', () => {
-  assert.equal(batch(Array.from({length:20}, (_,i)=>task(i+1)),0,20).ids.length,12)
+test('follows all native slots, supports disabled delegation and rejects invalid capacity', () => {
+  const tasks=Array.from({length:40},(_,i)=>task(i+1))
+  for(const n of [1,5,13,27,99])assert.equal(batch(tasks,0,n).ids.length,Math.min(n,tasks.length))
+  assert.deepEqual(nextBatch(tasks,{running:1,limit:7},{canDelegate:false}).ids,[])
   assert.throws(()=>batch([], -1), /invalid capacity/)
 })
