@@ -1,6 +1,6 @@
 {
   "name": "dsh-swarm-mode",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "description": "蜂群模式 · 任务事件、并行候选、冲突诊断和人工确认提醒。",

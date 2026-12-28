@@ -38,12 +38,33 @@ window.__ModuleLoader__.load({
         window.addEventListener('focus',invalidate)
         return ()=>window.removeEventListener('focus',invalidate)
       },'swarm:focus')
-      async function request(id,method,payload={}){
+      const generation=ctx.connection.generation
+      if(generation)ctx.effect(()=>generation.subscribe(()=>{
+        if(generation.getSnapshot()!==undefined)invalidate()
+      }),'swarm:reconnect')
+
+      // Only idempotent reads may ride out a cold start. A write (especially
+      // remind) can already have reached the host when its response is lost.
+      const delays=[180,450,1000,1800]
+      async function request(id,method,payload={},current=()=>true){
         const controller=new AbortController()
         const timer=setTimeout(()=>controller.abort(),method==='remind'?15000:6000)
         try{
-          const result=await ctx.connection.rpc.call('/dsh-swarm-mode',method,
-            {sessionId:id,...payload},controller.signal)
+          const read=method==='get'||method==='status'
+          let result
+          for(let attempt=0;;attempt++){
+            if(!current()||controller.signal.aborted)throw Error('读取已取消')
+            try{
+              result=await ctx.connection.rpc.call('/dsh-swarm-mode',method,
+                {sessionId:id,...payload},controller.signal)
+              if(!read||result?.value?.ready!==false||attempt>=delays.length)break
+            }catch(err){
+              const code=err?.message?.match(/transport failure for \/dsh-swarm-mode\/\w+: HTTP (404|405|503)$/)?.[1]
+              if(!code||!read)throw err
+              if(attempt>=delays.length)throw Error('蜂群接口未就绪（HTTP '+code+'），请检查插件是否已启用。')
+            }
+            await new Promise(resolve=>setTimeout(resolve,delays[attempt]))
+          }
           if(!result?.ok||typeof result.value?.enabled!=='boolean')throw Error(result?.error?.message||'未能读取蜂群设置')
           if(method==='set'||method==='pause')for(const fn of listeners)fn(id)
           return result.value
@@ -58,7 +79,7 @@ window.__ModuleLoader__.load({
           writing.current=change
           const turn=++seq.current
           set(s=>({...s,busy:change||s.enabled===undefined,error:null}))
-          request(id,method,method==='get'?{}:{enabled:value}).then(
+          request(id,method,method==='get'?{}:{enabled:value},()=>turn===seq.current).then(
             mode=>{if(seq.current===turn)set({...mode,busy:false})},
             err=>{if(seq.current===turn)set({busy:false,error:err.message||'连接失败'})})
             .finally(()=>{
@@ -89,7 +110,7 @@ window.__ModuleLoader__.load({
             clearTimeout(timer)
             busy=true
             let result
-            try{result=await request(id,'status')}
+            try{result=await request(id,'status',{},()=>!disposed&&!dirty)}
             catch(e){result={issue:e.message||'连接失败'}}
             busy=false
             if(disposed)return
@@ -266,6 +287,7 @@ window.__ModuleLoader__.load({
           h('div',{className:'ds-swarm-row'},h('span',{className:'ds-swarm-label'},label),
             h(Switch,{className:'ds-swarm-switch',label,checked:s.enabled===true,
               disabled:locked||s.busy,autoFocus:true,describedBy:desc,onChange:v=>run('set',v)})),
+          s.ready===false&&h('p',{className:'ds-swarm-help',role:'status'},s.issue),
           s.ceiling!=null&&h('p',{className:'ds-swarm-help'},'DSH 并行上限 '+s.ceiling+(s.depth==null?'':' · 递归深度 '+s.depth),
             h('br'),modelLabel(s)),
           h(SettingsLink,{locked:locked||s.busy,dismiss,reportFailure}),

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtempSync,rmSync,readdirSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {apply} from './index.js'
+import {apply,inject} from './index.js'
 import {nextBatch} from './plan.js'
 
 const task=(i,p={})=>({id:'task-'+i,revision:1,ready:true,status:'pending',writeScopes:[],blockedBy:[],...p})
@@ -24,6 +24,7 @@ async function fixture(t){
   const f={root,home,tasks:[],team:true,cap:{running:0,limit:3},members:[legit],sent:[],reads:0,
     advance:n=>now+=n,agents:new Map([[root.id,root]])}
   const ctx={
+    inject:(deps,start)=>start(ctx),effect:fn=>fn(),
     on:(name,cb)=>{listeners[name]=cb},
     connection:{rpc:{handle:(path,fn)=>{assert.equal(path,'/dsh-swarm-mode');f.rpc=fn}}},
     systemPrompt:{context:spec=>f.hint=(agent=root,toolStep)=>spec.text({agent,toolStep})},
@@ -238,3 +239,24 @@ test('only declared and authorized native model discovery is suggested; no priva
   assert.equal(f.sent.length,0)
 })
 
+
+test('RPC follows the WebServer and remains readable across agent service restarts',async t=>{
+  assert.deepEqual([...inject].sort(),['connection','webServer'])
+  const f=await fixture(t)
+  let start,stop
+  f.ctx.inject=(deps,fn)=>{assert.ok(deps.includes('agentTeams'));start=fn}
+  f.ctx.effect=fn=>{stop=fn()}
+  f.reload()
+  const rpc=f.rpc
+  assert.deepEqual((await f.call('get')).value,{enabled:true,paused:false,ready:false,issue:'正在等待 DSH 智能体服务'})
+  assert.equal((await f.call('get',{},'guest')).ok,false)
+  assert.equal((await f.call('remind',who)).ok,false)
+  start(f.ctx)
+  assert.equal((await f.status()).team,true)
+  stop()
+  assert.equal((await f.status()).ready,false)
+  start(f.ctx)
+  assert.equal(f.rpc,rpc)
+  assert.equal((await f.status()).team,true)
+  assert.equal(f.sent.length,0)
+})

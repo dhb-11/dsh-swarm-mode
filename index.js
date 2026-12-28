@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node
 import { createHash, randomUUID } from 'node:crypto'
 import { nextBatch } from './plan.js'
 
-export const inject=['connection','systemPrompt','agentTeams','subagents','agents']
+// A custom RPC channel is mounted on one specific WebServer. Cordis must
+// dispose and re-register it when either transport service is replaced.
+export const inject=['connection','webServer']
 const valid=id=>typeof id==='string' && /^[a-zA-Z0-9_:-]{1,160}$/.test(id)
 const digest=s=>createHash('sha256').update(s).digest('hex')
 const ok=value=>({ok:true,value})
@@ -19,7 +21,9 @@ function remember(map,key,value,max){
   return value
 }
 
-export function apply(ctx) {
+export function apply(host) {
+  // Keep the saved switch reachable while the agent services start or reload.
+  let ctx
   const dir=join(process.env.DSH_HOME || join(homedir(),'.dsh'),'swarm-mode','sessions')
   const path=(id,suffix='.on')=>join(dir,digest(id)+suffix)
   const enabled=id=>existsSync(path(id))
@@ -31,7 +35,7 @@ export function apply(ctx) {
     if(!existsSync(file))writeFileSync(file,'1\n',{flag:'wx',mode:0o600})
   }
   function live(id){
-    const root=ctx.agents.get(id)
+    const root=ctx?.agents.get(id)
     return root && root.session.id===id && ctx.subagents.rootOf(root)===root ? root : null
   }
 
@@ -128,12 +132,12 @@ export function apply(ctx) {
       }catch{watches.delete(id)}
     })
   }
-  ctx.on('session/event',(s,e)=>{
+  function onSession(s,e){
     if(e.type==='team/task'||e.type==='team/mode'){
       if(e.type==='team/mode')watches.delete(s.id)
       refresh(s.id)
     }
-  },{global:true})
+  }
   function edge(info,start){
     if(start)remember(runs,info.id,info.runId,2048)
     else {
@@ -148,8 +152,6 @@ export function apply(ctx) {
       if(parent)refresh(ctx.subagents.rootOf(parent).session.id)
     }catch{/* detached parent: recheck on the next snapshot */}
   }
-  ctx.on('subagent/start',info=>edge(info,true),{global:true})
-  ctx.on('subagent/end',info=>edge(info,false),{global:true})
 
   async function notify(id,p,signal,send){
     const {taskId,revision,ownerId}=p
@@ -193,7 +195,7 @@ export function apply(ctx) {
     }finally{locks.delete(lock)}
   }
 
-  ctx.connection.rpc.handle('/dsh-swarm-mode',async(method,p,signal,peer)=>{
+  host.connection.rpc.handle('/dsh-swarm-mode',async(method,p,signal,peer)=>{
     if(peer?.principal?.kind!=='owner')return fail('需要本机所有者权限')
     const id=p?.sessionId
     if(!valid(id))return fail('会话无效')
@@ -209,8 +211,10 @@ export function apply(ctx) {
         refresh(id)
       }else if(method==='inspect'||method==='remind')return await notify(id,p,signal,method==='remind')
       else if(method!=='status'&&method!=='get')return fail('操作无效')
-      const mode={enabled:enabled(id),paused:paused(id),...(method==='status'?{}:policy())}
-      if(method!=='status'||!mode.enabled||mode.paused)return ok(mode)
+      const mode={enabled:enabled(id),paused:paused(id)}
+      if(!ctx)return ok({...mode,ready:false,issue:'正在等待 DSH 智能体服务'})
+      if(method!=='status')return ok({...mode,...policy()})
+      if(!mode.enabled||mode.paused)return ok(mode)
       const root=live(id)
       if(!root)return ok({...mode,issue:'主会话尚未激活，等待下一轮对话'})
       return ok(snapshot(root))
@@ -220,7 +224,7 @@ export function apply(ctx) {
     }
   })
 
-  ctx.systemPrompt.context({
+  const dispatch={
     name:'swarm:dispatch',order:245,interpolate:false,required:true,
     text:({agent,toolStep})=>{
       const id=agent?.session?.id
@@ -241,5 +245,20 @@ export function apply(ctx) {
         return hints.join('\n')
       }catch{watches.delete(id);return ''}
     }
+  }
+  host.inject(['systemPrompt','agentTeams','subagents','agents'],scope=>{
+    scope.on('session/event',onSession,{global:true})
+    scope.on('subagent/start',info=>edge(info,true),{global:true})
+    scope.on('subagent/end',info=>edge(info,false),{global:true})
+    scope.systemPrompt.context(dispatch)
+    scope.effect(()=>{
+      ctx=scope
+      return ()=>{
+        if(ctx!==scope)return
+        ctx=undefined
+        watches.clear()
+        runs.clear()
+      }
+    },'swarm: agent lifecycle')
   })
 }
