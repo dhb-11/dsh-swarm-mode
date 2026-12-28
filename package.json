@@ -1,0 +1,32 @@
+{
+  "name": "dsh-swarm-mode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "蜂群模式 · 按会话启用，根据 DSH 共享任务与子代理容量给出并行建议。",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-react",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-ui-agent-team",
+        "@deepseek-ai/dsh-client-connection"
+      ]
+    }
+  }
+}
